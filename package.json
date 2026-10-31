@@ -1,6 +1,6 @@
 {
   "name": "dsh-typst-preview",
-  "version": "0.3.8",
+  "version": "0.3.9",
   "description": "DeepSeek Harness web plugin: live Typst preview as a native right-Sidebar tab, rendered by a per-file `tinymist preview` server proxied over the app origin, with the source face highlighted from tinymist's semantic tokens.",
   "type": "module",
   "main": "lib/index.js",
@@ -26,7 +26,8 @@
         "0.1.5-rc.1": "compatible",
         "0.1.5-rc.2": "compatible",
         "0.1.7-rc.2": "compatible",
-        "0.2.0-rc.1": "compatible"
+        "0.2.0-rc.1": "compatible",
+      "0.2.1-rc.5": "compatible"
       },
       "profiles": [
         "web"
@@ -67,6 +68,7 @@
     "smoke": "node scripts/smoke.mjs",
     "leak-check": "node scripts/leak-check.mjs",
     "render-check": "node scripts/render-check.mjs",
+    "navigate-check": "node scripts/navigate-check.mjs",
     "gui-check": "node scripts/gui-check.mjs"
   },
   "files": [

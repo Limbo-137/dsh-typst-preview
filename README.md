@@ -22,6 +22,13 @@ two faces:
   size cap, or `highlight: false` — the face falls back to the shared code renderer over the
   host's paged reader, exactly as it worked before.
 
+A `.typ` line reference arrives on the tab record as `navigation.params.line`, and the tab
+answers it: the **Source** face comes forward, its paged reader keeps going until that line is
+loaded, and the line is scrolled into view and marked as the current target. A second reference
+to another line moves the reader again; a line past the end of the file settles at the end
+rather than paging forever. Hosts that never hand a line over keep whatever face the user chose —
+the navigation is additive, not a mode.
+
 Both faces stay mounted, so switching to Source and back does not tear down the preview
 server — it keeps compiling in the background. The preview *document* is mounted only for
 the tab you are looking at: one live preview page is a whole WebKit document with a
@@ -197,7 +204,8 @@ One DSH detail worth knowing if you write against this: Remote methods such as
 
 ## Verification
 
-Both scripts run against a real `tinymist`; nothing is mocked.
+The tinymist halves run against a real `tinymist`; `navigate-check` stubs the host so it can drive
+the tab's own behaviour, and `gui-check` drives a running DSH.
 
 ```sh
 # Host half: apply() → a fake web server with the same exact/prefix/upgrade dispatch → real processes
@@ -219,8 +227,17 @@ node scripts/leak-check.mjs
 # with React's static renderer against a page the host really highlighted
 node scripts/render-check.mjs
 #   a real tinymist page becomes one row per line with line numbers, `#set` is a
-#   keyword span, `*strong*` carries the style bit, the CJK comment is exact, and
-#   every character of the file survives rendering — 8/8.
+#   keyword span, `*strong*` carries the style bit, the CJK comment is exact, every
+#   row carries its 1-based source line, no row is marked without a navigation, a
+#   navigation target marks exactly that row, and every character of the file
+#   survives rendering — 11/11.
+
+# Browser half: the built bundle mounted in headless Chrome over CDP, host stubbed
+node scripts/navigate-check.mjs
+#   a line navigation brings the source face forward, pages the file in until the
+#   line exists (four pages for line 120 of a 200-line file), marks exactly that row,
+#   scrolls it into view, moves the reader again on a second navigation, and stops at
+#   end of file instead of spinning for an unreachable line — 8/8.
 
 # Browser half: headless Chrome over CDP against a running DSH Web
 printf '= Probe\nHello $x^2$\n' > /path/to/workspace/probe-typst.typ

@@ -176,6 +176,9 @@ const CSS = `
 .dshTypstPreview_code{padding:8px 0;background:var(--shiki-background,var(--dsw-alias-markdown-code-block));color:var(--shiki-foreground,var(--dsw-alias-label-primary))}
 .dshTypstPreview_row{display:flex;white-space:pre}
 .dshTypstPreview_row:hover{background:var(--dsw-alias-interactive-bg-hover)}
+/* The line a navigation asked for: the app's own hover wash, plus a rule in the
+   gutter, so a reference in the conversation visibly lands somewhere. */
+.dshTypstPreview_row[data-typst-target="true"]{background:var(--dsw-alias-interactive-bg-hover);box-shadow:inset 2px 0 0 var(--dsw-alias-label-secondary)}
 .dshTypstPreview_ln{flex:none;width:3.4em;padding:0 10px 0 12px;text-align:right;color:var(--dsw-alias-label-tertiary);user-select:none}
 .dshTypstPreview_line{flex:auto;min-width:0;padding-right:12px}
 .dshTypstPreview_t-comment{color:var(--shiki-token-comment)}
@@ -193,7 +196,7 @@ const CSS = `
 .dshTypstPreview_s3{font-weight:600;font-style:italic}
 `
 
-function installStyles(): void {
+export function installStyles(): void {
   if (typeof document === 'undefined') return
   if (document.querySelector(`style[data-plugin-css=${JSON.stringify(STYLE_ID)}]`) !== null) return
   const tag = document.createElement('style')
@@ -307,6 +310,17 @@ interface SidebarTabRecord {
   readonly contentId: string
   readonly visible: boolean
   readonly signal: AbortSignal
+  /**
+   * Where this tab was last navigated to. DSH 0.2 added the navigation
+   * controller — a tool row's line reference in the conversation, or any other
+   * `openResource(address, { params: { line } })`, lands here — and steps
+   * `revision` on every navigation, even when the params repeat. Hosts that
+   * predate it omit the field, which is why it is optional.
+   */
+  readonly navigation?: {
+    readonly params?: Record<string, unknown>
+    readonly revision?: number
+  }
 }
 
 interface TabInfo {
@@ -387,6 +401,26 @@ function storeInvert(mode: InvertMode): void {
   }
 }
 
+/** The last source line the loaded chunks hold, or 0 before anything is read. */
+function lastLineOf(chunks: readonly SourceChunk[]): number {
+  let last = 0
+  for (const chunk of chunks) last = Math.max(last, chunk.offset + chunk.text.split('\n').length - 1)
+  return last
+}
+
+/**
+ * The row for one 1-based source line, in whichever source face is showing.
+ *
+ * The highlighted face numbers its own rows; the shared code renderer behind the
+ * fallback leaves only its positional `pre .line` to count, which is the same
+ * convention the Sidebar's own preview uses.
+ */
+function revealLine(body: HTMLElement, line: number): HTMLElement | null {
+  const highlighted = body.querySelector<HTMLElement>(`[data-typst-line="${line}"]`)
+  if (highlighted !== null) return highlighted
+  return body.querySelectorAll<HTMLElement>('pre .line').item(line - 1) ?? null
+}
+
 /** The tab: one toolbar, two faces, both fed by same-origin host routes. */
 export function TypstPreviewTab(props: TypstPreviewProps): ReactElement {
   const { sessionId, useTabInfo, useSessions, useResource, read, t } = props
@@ -404,6 +438,24 @@ export function TypstPreviewTab(props: TypstPreviewProps): ReactElement {
   const [preview, setPreview] = useState<PreviewState>({ status: 'starting' })
   const [source, setSource] = useState<SourceState>(EMPTY_SOURCE)
   const [copied, setCopied] = useState(false)
+
+  // A line navigation — the conversation's tool rows hand one over — shows the
+  // source face, then pages and scrolls to that line. `navigation.revision`
+  // steps on every navigation, so clicking the same reference twice reveals the
+  // line twice instead of being swallowed as a render the first one caused.
+  const targetLine = useMemo(() => {
+    const value = tab.navigation?.params?.['line']
+    return typeof value === 'number' && Number.isFinite(value) && value >= 1 ? Math.floor(value) : undefined
+  }, [tab.navigation])
+  const navigationRevision = tab.navigation?.revision ?? 0
+  /** The scroll container of the source face; the reveal scrolls this element. */
+  const sourceView = useRef<HTMLDivElement | null>(null)
+  /** A line a navigation asked for that no render has revealed yet. */
+  const reveal = useRef<number | undefined>(undefined)
+  /** The navigation revision the reveal came from, so one navigation reveals once. */
+  const revealedFor = useRef<number | undefined>(undefined)
+  /** The page offset already asked for while catching up to a reveal. */
+  const askedThrough = useRef<number | undefined>(undefined)
 
   const absolutePath = meta.value?.absolutePath
   const file = absolutePath ?? address?.path
@@ -441,6 +493,8 @@ export function TypstPreviewTab(props: TypstPreviewProps): ReactElement {
     absolutePath,
     metaStatus: meta.status,
     face,
+    targetLine,
+    navigationRevision,
     preview,
     source,
     hasRead: typeof read === 'function',
@@ -508,6 +562,43 @@ export function TypstPreviewTab(props: TypstPreviewProps): ReactElement {
     loadSource(address.sessionId, address.path, 1, false)
     // eslint-disable-next-line react-hooks/exhaustive-deps -- loadSource is stable per render inputs
   }, [face, address?.sessionId, address?.path, source.status])
+
+  // A line navigation arms the reveal and brings the source face forward; the
+  // two effects below take turns — one pages the file in until the line is
+  // loaded, the other scrolls it into view once its row exists.
+  useEffect(() => {
+    if (targetLine === undefined || revealedFor.current === navigationRevision) return
+    revealedFor.current = navigationRevision
+    reveal.current = targetLine
+    askedThrough.current = undefined
+    setFace('source')
+  }, [targetLine, navigationRevision])
+
+  useEffect(() => {
+    if (reveal.current === undefined || face !== 'source' || address === undefined) return
+    if (source.status !== 'ready' || source.eof || lastLineOf(source.chunks) >= reveal.current) return
+    // One page per render, and never the same offset twice: a reader that cannot
+    // advance must not spin this effect.
+    if (askedThrough.current === source.nextOffset) return
+    askedThrough.current = source.nextOffset
+    loadSource(address.sessionId, address.path, source.nextOffset, source.paged)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- loadSource is stable per render inputs
+  }, [face, source, navigationRevision, address?.sessionId, address?.path])
+
+  useEffect(() => {
+    const line = reveal.current
+    if (line === undefined || face !== 'source') return
+    const body = sourceView.current
+    if (body === null) return
+    const row = revealLine(body, line)
+    if (row === null) {
+      // Nothing to reveal and nothing more coming: stop asking for it.
+      if (source.eof) reveal.current = undefined
+      return
+    }
+    reveal.current = undefined
+    body.scrollTop = Math.max(0, row.offsetTop - Math.round(body.clientHeight / 3))
+  }, [face, source, navigationRevision])
 
   /** One highlighted page, or the switch to the paged reader on refusal. */
   function loadHighlighted(owner: string, path: string, offset: number, signal: AbortSignal): void {
@@ -752,6 +843,7 @@ export function TypstPreviewTab(props: TypstPreviewProps): ReactElement {
           )}
       </div>
       <div
+        ref={sourceView}
         className="dshTypstPreview_source"
         data-typst-stage="source"
         style={face === 'source' ? undefined : { display: 'none' }}
@@ -778,7 +870,7 @@ export function TypstPreviewTab(props: TypstPreviewProps): ReactElement {
           ) : (
             <>
               {source.highlighted ? (
-                <HighlightedSource chunks={source.chunks} classes={source.classes} />
+                <HighlightedSource chunks={source.chunks} classes={source.classes} targetLine={targetLine} />
               ) : (
                 <SourceText text={sourceText} copyLabel={t('code.copy')} copiedLabel={t('code.copied')} />
               )}
@@ -829,17 +921,25 @@ function SourceText(props: { text: string; copyLabel: string; copiedLabel: strin
 export function HighlightedSource(props: {
   chunks: readonly SourceChunk[]
   classes: readonly string[] | undefined
+  /** 1-based source line a navigation asked for, drawn as the current target. */
+  targetLine?: number
 }): ReactElement {
-  const { chunks, classes } = props
+  const { chunks, classes, targetLine } = props
   const names = classes ?? []
   const rows: ReactElement[] = []
   for (const chunk of chunks) {
     const lines = chunk.text.split('\n')
     for (let index = 0; index < lines.length; index += 1) {
       const line = lines[index] ?? ''
+      const number = chunk.offset + index
       rows.push(
-        <div className="dshTypstPreview_row" key={`${String(chunk.offset)}:${String(index)}`}>
-          <span className="dshTypstPreview_ln">{chunk.offset + index}</span>
+        <div
+          className="dshTypstPreview_row"
+          key={`${String(chunk.offset)}:${String(index)}`}
+          data-typst-line={number}
+          data-typst-target={number === targetLine ? 'true' : undefined}
+        >
+          <span className="dshTypstPreview_ln">{number}</span>
           <span className="dshTypstPreview_line">{paint(line, chunk.spans?.[index], names)}</span>
         </div>,
       )

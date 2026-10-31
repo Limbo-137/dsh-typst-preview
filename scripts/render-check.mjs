@@ -91,6 +91,27 @@ check('strong markup carries the strong style bit', /<span class="dshTypstPrevie
 check('the trailing comment carries the comment class', html.includes('dshTypstPreview_t-comment">// 注释</span>'))
 check('CJK text is escaped into text, not markup', html.includes('标题'))
 
+// A line reference in the conversation navigates the tab to a line; the markup
+// has to carry both the numbers the reveal looks rows up by and the one row it
+// marks as the target.
+check('every row carries its 1-based source line for navigation', html.includes('data-typst-line="3"'))
+check('no row is marked as a target without a navigation', !html.includes('data-typst-target'))
+const targeted = renderToStaticMarkup(
+  client.HighlightedSource({
+    chunks: [{ offset: page.offset, text: page.text, spans: page.spans }],
+    classes: page.classes,
+    targetLine: 3,
+  }),
+)
+check(
+  'a navigation target marks exactly that row',
+  [
+    /<div class="dshTypstPreview_row" data-typst-line="3" data-typst-target="true">/.test(targeted),
+    [...targeted.matchAll(/data-typst-target/g)].length === 1,
+  ].every(Boolean),
+  targeted.slice(0, 200),
+)
+
 /** The rendered rows, tags stripped and entities decoded, as plain text. */
 const unescape = (text) =>
   text

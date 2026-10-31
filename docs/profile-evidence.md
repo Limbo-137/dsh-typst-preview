@@ -512,3 +512,65 @@ The shell also still preloads `dsh-typst-preview/client.js`, and `smoke` (20/20)
 `render-check` are green on the new baseline. **Not covered**: a first-principles visual pass in the
 app's own window — the app has to be restarted onto 0.3.8 for that, and the tabs it already had open
 were opened by 0.3.7.
+
+## Fifth run: DSH `0.2.1-rc.5` (the desktop app), plugin `0.3.8` → `0.3.9`
+
+This run is not a disposable-profile pass: the app on this host had already been updated to
+`0.2.1-rc.5`, with plugin `0.3.8` installed in its own `desktop` profile, so the checks below ran
+against that live installation rather than a throwaway `DSH_HOME`.
+
+### Why the plugin routes are reachable without the app's one-time token
+
+The app answers `/` and most `/api/*` with `401` unless the request carries the one-time token it
+prints on boot. The plugin's own routes (`/api/typst-preview/*`) are exempt, which is what made a
+header-only check possible.
+
+### Verified on the live app
+
+```console
+$ curl -s http://127.0.0.1:51597/api/typst-preview/status
+{"ok":true,"executable":"/Users/limbo/.local/bin/tinymist",…}
+$ curl -s -X POST …/api/typst-preview/open -d '{"file":"…/typst-preview-probe.typ","cwd":"…"}'
+{"ok":true,"token":"d2875ff2ae7131a535","url":"/api/typst-preview/p/d2875ff2ae7131a535/",…}
+# page: 200, 1 647 766 bytes; the page builds its socket as
+#   new URL("ws://127.0.0.1:51597/api/typst-preview/ws/d2875ff2ae7131a535", window.location.href)
+# source: 200, 1068 bytes, 36 lines, with semantic token runs
+# relay over the upgraded WebSocket: OPEN
+$ curl -s -X POST …/api/typst-preview/close -d '{"token":"d2875ff2ae7131a535"}'
+{"ok":true,"stopped":true}    # and the process table was back to zero tinymist processes
+```
+
+So the host half — start, page proxy, absolute socket address, relay, source, close — is unchanged
+on `0.2.1-rc.5`, which is what the added `"0.2.1-rc.5": "compatible"` entry rests on. `smoke` (20/20)
+and `leak-check` (15/15) are unchanged by the version.
+
+### What 0.3.9 adds
+
+A `.typ` line reference now lands on its line. The tab reads `navigation.params.line` (the field the
+built-in text preview reads for `line`), brings the **Source** face forward, keeps paging until that
+line is loaded, scrolls it into view and marks it with `data-typst-target`. A second navigation to
+another line moves the reader again; a line past the end of the file settles at the end instead of
+paging forever. The preview face is untouched, and a host that never hands a line over behaves
+exactly as before.
+
+`installStyles` is now exported from the client module so the new check can mount the tab with the
+real stylesheet.
+
+### How it is checked
+
+- `scripts/render-check.mjs` (now 11/11): rows carry their 1-based source line, no row is marked
+  without a navigation, and a navigation target marks exactly one row.
+- `scripts/navigate-check.mjs` (8/8, new): mounts the built bundle in headless Chrome over CDP with
+  the module table, transports and slot props stubbed, then drives a 200-line file — line 120 must
+  arrive after four source pages, be the only marked row, and be scrolled into view; a second
+  navigation to line 2 must move the reader; line 9990 must stop at end of file without a request
+  loop. It also fails on any page or console error.
+
+### Not covered
+
+- No first-principles **visual** pass in the app's own window: this host denied screen capture
+  (`could not create image from display`) and assistive access (`-1728`), so the pixels were never
+  inspected.
+- The hand-over itself — `openResource(address, { params: { line } })` — is the host's code, taken
+  from the same shape the built-in text preview consumes. The check proves what this plugin does
+  with a line once it arrives, not that every caller passes one.

@@ -75,6 +75,7 @@ declare module '@deepseek-ai/cordis' {
         readonly remote: RemoteFace;
     }
 }
+export declare function installStyles(): void;
 /** This implementation's identity in the tab system, and its body's slot key. */
 export declare const TYPST_TAB_ID = "dsh-typst-preview";
 /** The tab kind `openTab` names. */
@@ -103,6 +104,17 @@ interface SidebarTabRecord {
     readonly contentId: string;
     readonly visible: boolean;
     readonly signal: AbortSignal;
+    /**
+     * Where this tab was last navigated to. DSH 0.2 added the navigation
+     * controller — a tool row's line reference in the conversation, or any other
+     * `openResource(address, { params: { line } })`, lands here — and steps
+     * `revision` on every navigation, even when the params repeat. Hosts that
+     * predate it omit the field, which is why it is optional.
+     */
+    readonly navigation?: {
+        readonly params?: Record<string, unknown>;
+        readonly revision?: number;
+    };
 }
 interface TabInfo {
     readonly sidebar: {
@@ -144,6 +156,8 @@ export declare function TypstPreviewTab(props: TypstPreviewProps): ReactElement;
 export declare function HighlightedSource(props: {
     chunks: readonly SourceChunk[];
     classes: readonly string[] | undefined;
+    /** 1-based source line a navigation asked for, drawn as the current target. */
+    targetLine?: number;
 }): ReactElement;
 /** Required browser services: the two registries, copy, and the Remote carrier. */
 export declare const inject: string[];

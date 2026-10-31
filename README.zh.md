@@ -11,6 +11,8 @@ English: [README.md](README.md)。
 - **预览**：`tinymist preview` 渲染的页面，走 WebSocket 推送，改文件即重编译。工具栏三个按钮：重新载入、配色（原始 / 跟随系统 / 反色，记在 `localStorage`）、在新标签页打开。
 - **源码**：同一 tab 内切成源码，**语法高亮取自 `tinymist` 自己的语义 token**（标题、关键字、函数、字符串、公式、标签、注释，以及 `*加粗*`／`_斜体_` 标记），带行号、复制，大文件带「加载更多」。配色直接用应用自身的代码块色板（`--shiki-*`），所以 `.typ` 源码与 Markdown 代码块看起来是一套。取不到高亮时——没有 `tinymist`、文件超过体积上限、或 `highlight: false`——退回原生代码渲染器 + 宿主分页读取，与加高亮之前完全一致。
 
+tab 记录里带 `navigation.params.line` 时（在对话里点一个行号引用就会带上），**源码面自动切到前面**：分页读取一直补齐到那一行，再滚动到那一行并标记为当前目标；再点另一个行号会重新移动，行号超过文件长度时就停在文件末尾，不会无限分页。宿主不给这个参数时完全保持用户自己选的那一面——导航是叠加行为，不是一种模式。
+
 两个面始终挂载，切到源码再切回来**不会**销毁预览进程：后台仍在编译。但预览**文档**只为你正在看的那一个 tab 挂载：一个活的预览页就是一整份 WebKit 文档（带编译好的渲染器和 socket），给每个打开的 tab 都留一份正是浏览器标签页涨到几个 GB 的原因。切回某个 tab 会重新加载它的页面（约 1 秒），并且**先重新 open 一次**：这个 tab 手里的 token 可能属于一个在隐藏期间被回收的实例，而拿失效 token 去请求，过去会换来一张错误页而不是文档。预览页里的 socket 只认它加载时拿到的那个 token，所以实例在中途消失（被上限挤掉、崩了、闲置回收）时，它会在那里无限重连而屏幕上什么都不说 —— 正在看的预览因此每几秒问一次宿主「我的实例还在吗」，不在就重新 open 并重载文档，把「永久空白」变成「几秒后自己回来」。
 
 默认预览面来自类型注册的 `priority: 'extension'`（高于随包的纯文本 `fallback` 查看器）。想让 `.typ` 回到原生文本预览，把 `src/client/index.tsx` 里 `typstTabDefinition()` 的 `priority` 改成 `'fallback'`，再从别处显式 `openResource(address, { kind: 'typst-preview' })`。
@@ -111,7 +113,7 @@ dsh plugin --profile web add github:Limbo-137/dsh-typst-preview
 
 ## 验证
 
-两个脚本都对着**真 tinymist** 跑，不 mock：
+前三个对着**真 tinymist** 跑，不 mock；`navigate-check` 桩掉宿主以驱动 tab 自身的行为，`gui-check` 则驱动一个跑着的 DSH。
 
 ```sh
 # 宿主半：起 apply() → 假 web server（同 exact/prefix/upgrade 派发语义）→ 真进程
@@ -129,7 +131,13 @@ node scripts/leak-check.mjs
 # 浏览器半：按外壳的方式加载构建好的客户端包，用 React 静态渲染真高亮结果
 node scripts/render-check.mjs
 #   真 tinymist 页面 → 每行一行、带行号；#set 是 keyword span；*加粗* 带 style 位；
-#   中文注释逐字对上；文件每一行逐字符还原 —— 8/8
+#   中文注释逐字对上；每行带 1-based 源码行号；没有导航时不标记任何行；
+#   带导航时只标记那一行；文件每一行逐字符还原 —— 11/11
+
+# 浏览器半：把构建好的包挂进无头 Chrome（CDP），宿主用桩
+node scripts/navigate-check.mjs
+#   带行号的导航把源码面切到前面 / 分页补齐到该行（200 行文件取第 120 行要 4 页）/
+#   只标记那一行 / 滚动进视野 / 第二次导航再移动一次 / 目标行超出文件时停在末尾不空转 —— 8/8
 
 # 浏览器半：无头 Chrome + CDP 驱动一个跑着的 DSH Web
 printf '= Probe\nHello $x^2$\n' > /path/to/workspace/probe-typst.typ
