@@ -229,7 +229,53 @@ try {
     settled.sourceRequests === atEnd.sourceRequests && settled.rows === 200,
     `${String(atEnd.sourceRequests)} requests then ${String(settled.sourceRequests)}`,
   )
-  check('no page errors', settled.errors.length === 0, settled.errors.join(' | '))
+  /* -------------------------------------- the face a split-opened tab should show */
+  await evaluate('window.__navigate({ face: "preview" })')
+  await waitFor('window.__snapshot().sourceVisible === false', 10_000, 'the preview face the navigation asked for')
+  const askedPreview = await snapshot()
+  check('a navigation can name the face its occurrence shows', askedPreview.sourceVisible === false)
+  await evaluate('window.__navigate({ face: "source" })')
+  await waitFor('window.__snapshot().sourceVisible === true', 10_000, 'the source face the navigation asked for')
+
+  /* ------------------------------------- the split button, through the host's own split */
+  const beforeSplit = await snapshot()
+  check('a host with the split column shows the split button', beforeSplit.splitButton === true)
+  await evaluate(`document.querySelector('[data-typst-tool="split"]').click()`)
+  await waitFor(
+    `window.__snapshot().openRequests === ${String(beforeSplit.openRequests + 1)}`,
+    10_000,
+    'the split to ask the host for the other face',
+  )
+  const opened = await evaluate('window.__opened[window.__opened.length - 1]')
+  check(
+    'the split asks for the other face in a new pane',
+    opened.options?.preferNewPane === true &&
+      opened.options?.params?.face === 'preview' &&
+      opened.address === beforeSplit.contentId,
+    JSON.stringify(opened),
+  )
+
+  /* --------------------------------- a column that refuses must leave the layout alone */
+  await evaluate('window.__splitState.blocked = "busy"')
+  const refused = await snapshot()
+  await evaluate(`document.querySelector('[data-typst-tool="split"]').click()`)
+  await sleep(300)
+  const afterRefusal = await snapshot()
+  check(
+    'a column that refuses the split is not asked to open a duplicate tab',
+    afterRefusal.openRequests === refused.openRequests,
+    `${String(refused.openRequests)} then ${String(afterRefusal.openRequests)}`,
+  )
+  await evaluate('window.__splitState.blocked = undefined')
+
+  /* -------------------------------------------- a host that predates the split column */
+  await evaluate('window.__host("plain")')
+  await waitFor('window.__snapshot().splitButton === false', 10_000, 'the button to disappear on an old host')
+  check('a host without the split column shows no button', true)
+  await evaluate('window.__host("full")')
+  await waitFor('window.__snapshot().splitButton === true', 10_000, 'the button to come back with the column')
+  const restored = await snapshot()
+  check('no page errors', restored.errors.length === 0, restored.errors.join(' | '))
   check('no console errors', consoleErrors.length === 0, consoleErrors.join(' | '))
 } finally {
   socket.close()

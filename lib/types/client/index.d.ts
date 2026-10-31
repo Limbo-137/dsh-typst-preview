@@ -82,10 +82,22 @@ export declare const TYPST_TAB_ID = "dsh-typst-preview";
 export declare const TYPST_TAB_KIND = "typst-preview";
 /** The type's static face: it claims `.typ` files and nothing else. */
 export declare function typstTabDefinition(): SidebarRightTabDefinition;
+/**
+ * The column's split, as the tab body uses it: ask whether a split is allowed,
+ * then let the host plan the split and the new tab in one action.
+ */
+export interface TypstPanes {
+    /** Split the pane holding this tab; the new pane's id, or `undefined`. */
+    readonly split: (paneId: string) => string | undefined;
+    /** Why this pane cannot split right now, or `undefined` when it can. */
+    readonly blocked: (element: Element | null) => string | undefined;
+}
 /** What the injected business face hands the body. */
 export interface TypstPreviewInjected {
     /** One page of a file's text, through the host's paged reader. */
     readonly read: (sessionId: string, path: string, offset: number, signal: AbortSignal) => Promise<WorkspaceFilePage>;
+    /** Absent on hosts without the split column, which hides the toolbar button. */
+    readonly panes?: TypstPanes;
 }
 interface ResourceSnapshot {
     readonly status: string;
@@ -114,6 +126,19 @@ interface SidebarTabRecord {
     readonly navigation?: {
         readonly params?: Record<string, unknown>;
         readonly revision?: number;
+    };
+    /**
+     * The host's per-tab actions (DSH 0.2 and later). A tab's own `openResource`
+     * acts in the session the tab belongs to, so a callback fired later still lands
+     * where its tab is; hosts that predate it omit the field.
+     */
+    readonly actions?: {
+        openResource(address: string, options?: {
+            readonly paneId?: string;
+            readonly preferNewPane?: boolean;
+            readonly revealIfOpened?: boolean;
+            readonly params?: Record<string, unknown>;
+        }): void;
     };
 }
 interface TabInfo {

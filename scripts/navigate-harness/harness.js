@@ -101,6 +101,12 @@ window.addEventListener('load', () => {
   client.installStyles()
 
   let navigation = { params: { line: 120 }, revision: 0 }
+  /** What the stubbed column answers for a split, and what the tab then asks for. */
+  const splitState = { blocked: undefined, splitResult: 'pane-2' }
+  /** Every `tab.actions.openResource` the tab makes. */
+  const opened = []
+  /** `full` = a host with the split column; `plain` = one that predates it. */
+  let hostMode = 'full'
   const stage = document.getElementById('stage')
   const root = window.ReactDOM.createRoot(stage)
 
@@ -108,6 +114,15 @@ window.addEventListener('load', () => {
     return {
       panel: { id: 'panel-1' },
       tab: {
+        ...(hostMode === 'full'
+          ? {
+              actions: {
+                openResource: (address, options) => {
+                  opened.push({ address, options })
+                },
+              },
+            }
+          : {}),
         id: 'tab-1',
         kind: 'typst-preview',
         contentId: CONTENT_ID,
@@ -130,18 +145,33 @@ window.addEventListener('load', () => {
     }
   }
 
-  function render() {
-    root.render(
-      window.React.createElement(Boundary, null, window.React.createElement(client.TypstPreviewTab, {
-        sessionId: SESSION,
+  function props() {
+    return {
+      sessionId: SESSION,
         useTabInfo: tabInfo,
         useSessions: (select) => select({ byId: { [SESSION]: { cwd: '/w' } } }),
         useResource: () => ({ status: 'ready', value: { absolutePath: FILE } }),
         read: async () => ({ text: '', offset: 1, eof: true }),
-        t: (key) => key,
-      })),
+      t: (key) => key,
+      ...(hostMode === 'full'
+        ? { panes: { split: () => splitState.splitResult, blocked: () => splitState.blocked } }
+        : {}),
+    }
+  }
+
+  function render() {
+    root.render(
+      window.React.createElement(Boundary, null, window.React.createElement(client.TypstPreviewTab, props())),
     )
   }
+
+  /** Swap the stubbed host between the split column and one without it. */
+  window.__host = (mode) => {
+    hostMode = mode === 'plain' ? 'plain' : 'full'
+    render()
+  }
+  window.__splitState = splitState
+  window.__opened = opened
 
   window.__navigate = (params) => {
     navigation = { params, revision: navigation.revision + 1 }
@@ -164,6 +194,9 @@ window.addEventListener('load', () => {
         rowBounds.top >= bounds.top - 1 &&
         rowBounds.bottom <= bounds.bottom + 1,
       sourceRequests: sourceRequests.length,
+      splitButton: document.querySelector('[data-typst-tool="split"]') !== null,
+      contentId: CONTENT_ID,
+      openRequests: opened.length,
       renderError: window.__renderError,
       errors,
     }

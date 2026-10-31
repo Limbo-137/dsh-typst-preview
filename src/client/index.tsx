@@ -81,6 +81,20 @@ interface RemoteFace {
   }
 }
 
+/**
+ * The column's own split face, behind `ctx.sidebarRight`. DSH 0.2 added the two
+ * horizontal panes; a host that predates it has no `sidebarRight` at all, which
+ * is why the whole face is optional here.
+ */
+interface SidebarRightFace {
+  /** Split a docked pane to its right; the new pane's id, or `undefined`. */
+  split(paneId?: string): string | undefined
+  /** Why a captured pane cannot split right now, or `undefined` when it can. */
+  splitBlock?(target: unknown): string | undefined
+  /** The pane and tab the DOM currently belongs to, or `undefined` outside one. */
+  focusedTarget?(element?: Element | null): unknown
+}
+
 declare module '@deepseek-ai/cordis' {
   interface Context {
     readonly sidebarRightTabs: SidebarRightTabRegistry
@@ -104,6 +118,7 @@ const zh = {
   'tool.reload': '重新载入预览',
   'tool.reread': '重新读取文件',
   'tool.invert': '预览配色',
+  'tool.split': '分栏：在右侧打开另一种视图',
   'tool.openExternal': '在新标签页打开预览',
   'tool.copyPath': '复制文件路径',
   'tool.copied': '已复制',
@@ -129,6 +144,7 @@ const en: Record<keyof typeof zh, string> = {
   'tool.reload': 'Reload the preview',
   'tool.reread': 'Read the file again',
   'tool.invert': 'Preview colors',
+  'tool.split': 'Split: the other view in the right pane',
   'tool.openExternal': 'Open the preview in a new tab',
   'tool.copyPath': 'Copy the file path',
   'tool.copied': 'Copied',
@@ -252,6 +268,16 @@ function IconInvert(): ReactElement {  return (
   )
 }
 
+/** Two panes side by side, for the split action. */
+function IconSplit(): ReactElement {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <rect x="2.2" y="2.8" width="11.6" height="10.4" rx="2" stroke="currentColor" strokeWidth="1.2" />
+      <path d="M8 2.8v10.4" stroke="currentColor" strokeWidth="1.2" />
+    </svg>
+  )
+}
+
 /* -------------------------------------------------------------------------- *
  * Registration
  * -------------------------------------------------------------------------- */
@@ -290,10 +316,23 @@ export function typstTabDefinition(): SidebarRightTabDefinition {
  * Tab body
  * -------------------------------------------------------------------------- */
 
+/**
+ * The column's split, as the tab body uses it: ask whether a split is allowed,
+ * then let the host plan the split and the new tab in one action.
+ */
+export interface TypstPanes {
+  /** Split the pane holding this tab; the new pane's id, or `undefined`. */
+  readonly split: (paneId: string) => string | undefined
+  /** Why this pane cannot split right now, or `undefined` when it can. */
+  readonly blocked: (element: Element | null) => string | undefined
+}
+
 /** What the injected business face hands the body. */
 export interface TypstPreviewInjected {
   /** One page of a file's text, through the host's paged reader. */
   readonly read: (sessionId: string, path: string, offset: number, signal: AbortSignal) => Promise<WorkspaceFilePage>
+  /** Absent on hosts without the split column, which hides the toolbar button. */
+  readonly panes?: TypstPanes
 }
 
 interface ResourceSnapshot {
@@ -320,6 +359,22 @@ interface SidebarTabRecord {
   readonly navigation?: {
     readonly params?: Record<string, unknown>
     readonly revision?: number
+  }
+  /**
+   * The host's per-tab actions (DSH 0.2 and later). A tab's own `openResource`
+   * acts in the session the tab belongs to, so a callback fired later still lands
+   * where its tab is; hosts that predate it omit the field.
+   */
+  readonly actions?: {
+    openResource(
+      address: string,
+      options?: {
+        readonly paneId?: string
+        readonly preferNewPane?: boolean
+        readonly revealIfOpened?: boolean
+        readonly params?: Record<string, unknown>
+      },
+    ): void
   }
 }
 
@@ -421,9 +476,14 @@ function revealLine(body: HTMLElement, line: number): HTMLElement | null {
   return body.querySelectorAll<HTMLElement>('pre .line').item(line - 1) ?? null
 }
 
+/** The face a `{ face }` navigation asks for, when it asks for one of this tab's. */
+function readFace(value: unknown): Face | undefined {
+  return value === 'preview' || value === 'source' ? value : undefined
+}
+
 /** The tab: one toolbar, two faces, both fed by same-origin host routes. */
 export function TypstPreviewTab(props: TypstPreviewProps): ReactElement {
-  const { sessionId, useTabInfo, useSessions, useResource, read, t } = props
+  const { sessionId, useTabInfo, useSessions, useResource, read, panes, t } = props
   const { tab, sidebar } = useTabInfo()
   // A fullscreen pane reports `visible: false` in some layouts; never hide the
   // preview there, because the user is looking straight at it.
@@ -448,6 +508,9 @@ export function TypstPreviewTab(props: TypstPreviewProps): ReactElement {
     return typeof value === 'number' && Number.isFinite(value) && value >= 1 ? Math.floor(value) : undefined
   }, [tab.navigation])
   const navigationRevision = tab.navigation?.revision ?? 0
+  /** A split-opened occurrence names the face it should show, so the pane pair is preview+source. */
+  const askedFace = readFace(tab.navigation?.params?.['face'])
+  const facedFor = useRef<number | undefined>(undefined)
   /** The scroll container of the source face; the reveal scrolls this element. */
   const sourceView = useRef<HTMLDivElement | null>(null)
   /** A line a navigation asked for that no render has revealed yet. */
@@ -574,6 +637,15 @@ export function TypstPreviewTab(props: TypstPreviewProps): ReactElement {
     setFace('source')
   }, [targetLine, navigationRevision])
 
+  // A split-opened occurrence asks for the face its twin is not showing, so the
+  // two panes read preview and source from the first frame instead of both
+  // landing on the preview and leaving one pane to be switched by hand.
+  useEffect(() => {
+    if (askedFace === undefined || facedFor.current === navigationRevision) return
+    facedFor.current = navigationRevision
+    setFace(askedFace)
+  }, [askedFace, navigationRevision])
+
   useEffect(() => {
     if (reveal.current === undefined || face !== 'source' || address === undefined) return
     if (source.status !== 'ready' || source.eof || lastLineOf(source.chunks) >= reveal.current) return
@@ -689,6 +761,28 @@ export function TypstPreviewTab(props: TypstPreviewProps): ReactElement {
     setInvert(next)
   }
 
+  /**
+   * Put this file's other face in a second pane, through the column's own split.
+   *
+   * The button is only there when the host offers both halves: `tab.actions`
+   * for the placement and the column's split face for the pane. The split is the
+   * host's own action, so it plans the split and the new tab together — a column
+   * that refuses (already two panes, too narrow, floating, another session on
+   * screen) leaves the layout untouched instead of dropping a duplicate tab
+   * beside this one and leaving the user to untangle it.
+   */
+  function splitBeside(): void {
+    const column = panes
+    const actions = tab.actions
+    if (column === undefined || actions === undefined) return
+    if (column.blocked(null) !== undefined) return
+    actions.openResource(tab.contentId, {
+      preferNewPane: true,
+      revealIfOpened: false,
+      params: { face: face === 'preview' ? 'source' : 'preview' },
+    })
+  }
+
   const tools: ReactElement[] = []
   if (face === 'preview') {
     tools.push(
@@ -764,6 +858,21 @@ export function TypstPreviewTab(props: TypstPreviewProps): ReactElement {
         onClick={() => setSource(EMPTY_SOURCE)}
       >
         <IconRefresh />
+      </button>,
+    )
+  }
+  if (panes !== undefined && tab.actions !== undefined) {
+    tools.push(
+      <button
+        key="split"
+        type="button"
+        className="dshTypstPreview_tool"
+        title={t('tool.split')}
+        aria-label={t('tool.split')}
+        data-typst-tool="split"
+        onClick={splitBeside}
+      >
+        <IconSplit />
       </button>,
     )
   }
@@ -1004,6 +1113,36 @@ async function copyText(text: string): Promise<boolean> {
 export const inject = ['slots', 'locale', 'sidebarRightTabs', 'remote', 'remote.workspaceFiles']
 
 /**
+ * The column's split, when this host has one.
+ *
+ * DSH 0.2 grew `ctx.sidebarRight` with the two horizontal panes; a host before
+ * it has no field at all, and the body then shows no split button rather than a
+ * button that cannot do anything. `blocked` answers with the column's own reason
+ * so the body never has to guess whether a split is allowed.
+ */
+function injectedPanes(ctx: Context): { readonly panes?: TypstPanes } {
+  // Read through reflection rather than `ctx.sidebarRight`: the context proxy
+  // throws for a service the plugin did not inject, and declaring the split
+  // column in `inject` would keep this plugin from loading at all on the 0.1.x
+  // hosts it still supports, which have no such service.
+  const column = ctx.reflect.get('sidebarRight') as SidebarRightFace | undefined
+  if (column === undefined || typeof column.split !== 'function') return {}
+  const { split, splitBlock, focusedTarget } = column
+  return {
+    panes: {
+      split: (paneId: string) => split(paneId),
+      blocked: (element: Element | null) => {
+        if (typeof splitBlock !== 'function' || typeof focusedTarget !== 'function') return undefined
+        const target = focusedTarget(element ?? undefined)
+        // Without a focused page the column cannot answer; the split itself is
+        // still the last word, and `preferNewPane` leaves a refusal to it.
+        return target === undefined ? undefined : splitBlock(target)
+      },
+    },
+  }
+}
+
+/**
  * Client plugin body: install the stylesheet, register the tab type, and
  * contribute the body under the type's own id — the same two-stage path every
  * shipped type walks.
@@ -1034,6 +1173,7 @@ export function apply(ctx: Context): void {
                 }
                 return result.value
               },
+              ...injectedPanes(ctx),
             }),
           },
           TypstPreviewTab as unknown as (props: never) => ReactNode,

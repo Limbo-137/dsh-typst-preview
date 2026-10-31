@@ -544,6 +544,17 @@ So the host half — start, page proxy, absolute socket address, relay, source, 
 on `0.2.1-rc.5`, which is what the added `"0.2.1-rc.5": "compatible"` entry rests on. `smoke` (20/20)
 and `leak-check` (15/15) are unchanged by the version.
 
+### What 0.4.0 adds
+
+A **split** button, shown only on hosts that have the two-pane column (DSH 0.2 and later). It asks
+the column's own split — `ctx.sidebarRight.split`, read through `ctx.reflect.get` so that a 0.1.x
+host without the service still loads the plugin — to put this file's other face in a second pane,
+through `tab.actions.openResource(contentId, { preferNewPane: true, revealIfOpened: false, params:
+{ face } })`. The new occurrence reads `params.face` and opens on that face, so the pair is
+preview+source instead of two previews. Availability is the column's own word: `splitBlock` is
+consulted first, and a column that refuses never reaches the open, because the controller's
+`preferNewPane` plan silently degrades to a duplicate tab in the active pane.
+
 ### What 0.3.9 adds
 
 A `.typ` line reference now lands on its line. The tab reads `navigation.params.line` (the field the
@@ -574,3 +585,33 @@ real stylesheet.
 - The hand-over itself — `openResource(address, { params: { line } })` — is the host's code, taken
   from the same shape the built-in text preview consumes. The check proves what this plugin does
   with a line once it arrives, not that every caller passes one.
+
+### What 0.4.0 adds
+
+A **split** button, shown only on hosts that have the two-pane column (DSH 0.2 and later). It asks
+the column's own split — `ctx.sidebarRight.split`, read through `ctx.reflect.get` so that a 0.1.x
+host without the service still loads the plugin — to put this file's other face in a second pane,
+through `tab.actions.openResource(contentId, { preferNewPane: true, revealIfOpened: false, params:
+{ face } })`. The new occurrence reads `params.face` and opens on that face, so the pair is
+preview+source instead of two previews. Availability is the column's own word: `splitBlock` is
+consulted first, and a column that refuses never reaches the open, because the controller's
+`preferNewPane` plan silently degrades to a duplicate tab in the active pane.
+
+### How 0.4.0 is checked
+
+- `scripts/navigate-check.mjs` (now 13/13): the four added assertions stub the column — the button
+  appears only with `panes` + `tab.actions`, the click asks for the *other* face in a new pane, a
+  column that answers `blocked` is not asked to open anything, and a host without the split face
+  shows no button.
+- `scripts/render-check.mjs` 11/11, `scripts/smoke.mjs` 20/20 against a real `tinymist`,
+  `scripts/leak-check.mjs` 15/15.
+
+### Not covered by 0.4.0
+
+- No live click in the desktop app: the host denies screen capture and assistive access, and the
+  desktop profile still installs this plugin from GitHub, so the button could not be reached in the
+  running 0.2.1-rc.5 window. The API shape was read out of that app's own `dockkit`/`sidebar-right`
+  bundles (`split`, `splitBlock`, `openResource` with `preferNewPane`, `navigation` params), which is
+  also where the built-in types take it from.
+- The split button is absent on 0.1.x by design; `render-check` still covers the tab body on the
+  shape 0.1.x mounts.

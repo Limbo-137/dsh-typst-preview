@@ -29,6 +29,13 @@ to another line moves the reader again; a line past the end of the file settles 
 rather than paging forever. Hosts that never hand a line over keep whatever face the user chose —
 the navigation is additive, not a mode.
 
+A host with the two-pane column (DSH 0.2 and later) also gets a **split** button in the toolbar:
+it asks the column to show this file's *other* face in a second pane, so preview and source can be
+read side by side. The split is the host's own action — the column plans the pane and the new tab
+together, so a column that refuses (two panes already, too narrow, floating, another session on
+screen) leaves the layout alone instead of leaving a duplicate tab beside the original. A host
+without the column shows no button at all.
+
 Both faces stay mounted, so switching to Source and back does not tear down the preview
 server — it keeps compiling in the background. The preview *document* is mounted only for
 the tab you are looking at: one live preview page is a whole WebKit document with a
@@ -237,7 +244,10 @@ node scripts/navigate-check.mjs
 #   a line navigation brings the source face forward, pages the file in until the
 #   line exists (four pages for line 120 of a 200-line file), marks exactly that row,
 #   scrolls it into view, moves the reader again on a second navigation, and stops at
-#   end of file instead of spinning for an unreachable line — 8/8.
+#   end of file instead of spinning for an unreachable line; a navigation can name the
+#   face its occurrence opens on; the split button asks the host for the other face in a
+#   new pane, a refusing column is not asked to open a duplicate, and a host without the
+#   column shows no button — 13/13.
 
 # Browser half: headless Chrome over CDP against a running DSH Web
 printf '= Probe\nHello $x^2$\n' > /path/to/workspace/probe-typst.typ
