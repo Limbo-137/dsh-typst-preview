@@ -615,3 +615,27 @@ consulted first, and a column that refuses never reaches the open, because the c
   also where the built-in types take it from.
 - The split button is absent on 0.1.x by design; `render-check` still covers the tab body on the
   shape 0.1.x mounts.
+
+### 0.4.1: declaring DSH 0.3.0
+
+DSH 0.3.0-alpha.1 checked the plugin against the primitives **peer** range, because the manifest had
+no top-level `engines.dsh` (the `dsh.engines.dsh` field is not read by app-boot), and that range
+stopped at `<0.3.0-0`. On a 0.3.0 host the plugin was therefore skipped as a profile bundle
+(`skippedBundles`) and installing or updating it was refused. 0.4.1 adds a top-level `engines.dsh`,
+extends the range with `>=0.3.0-alpha.1 <0.4.0-0` in all four places (`engines.dsh`,
+`dsh.engines.dsh`, `dsh.compatibility.dsh`, the primitives peer), records `0.3.0-rc.2: compatible`,
+and moves the build baseline to `@deepseek-ai/dsh-client-ui-primitives@0.3.0-rc.2`.
+
+Evidence gathered without a 0.3.0 runtime: app-boot's `src/plugin-compatibility.ts` is
+byte-identical between 0.2.2-rc.5 and 0.3.0-rc.2 (own `engines.dsh` decides alone, otherwise
+`@deepseek-ai/dsh*` peers are tested with `includePrerelease`); sidebar-right
+`lib/types/index.d.ts` is identical between 0.2.2-rc.5 and 0.3.0-rc.2; primitives still exports
+`CodeBlock` (with the same `CodeBlockProps`) and `writeClipboard`, with its browser bundle now at
+the `./client` export while the module table resolves the bare id and `<id>/client` to the same
+exports; client registration is still `window.__ModuleLoader__.load({ id, factory })`. Typecheck
+against the rc.2 types passes, and render 11/11, navigate 13/13, smoke 20/20 and leak 15/15 were
+re-run on 0.2.2-rc.5.
+
+Not covered: no DSH 0.3.0 host was started (local Node is 22.23.2; 0.3.0 requires
+`^24.22.3 || >=26.13.1`), so the 0.3.0 compatibility is a declaration plus API-diff result, not a
+live load and click.
